@@ -2019,6 +2019,67 @@ if (!/^https:\/\//.test(dbUrl)) {
   } catch (e) {}
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { leer().catch(() => {}); leerDirecto(); } });
 }
+/* ---------- AUDIENCIA (anónima): cuántos móviles entran y qué miran ----------
+   Cada móvil tiene un identificador al azar (no se guarda nombre ni nada personal).
+   bodyking/visitantes/ID → primera vez, última vez, nº de aperturas
+   bodyking/visitas/DÍA/ID → aperturas de ese día, pestañas y fichas que abre
+   El analista lo ve en la app: Ajustes → Visor online → Audiencia. */
+const AUD = (() => {
+  const qs = new URLSearchParams(location.search);
+  try { if (qs.has('nocontar')) localStorage.setItem('bk_no_contar', '1'); if (qs.has('contar')) localStorage.removeItem('bk_no_contar'); } catch (e) {}
+  let off = false; try { off = localStorage.getItem('bk_no_contar') === '1'; } catch (e) {}
+  if (qs.has('nocontar') || qs.has('contar')) {
+    document.getElementById('avisoConfig').innerHTML = `<div class="aviso">${off ? '🙈 Este móvil ya no cuenta en la audiencia del visor.' : '👀 Este móvil vuelve a contar en la audiencia del visor.'}</div>`;
+    try { history.replaceState(null, '', location.pathname); } catch (e) {}
+  }
+  let id = null;
+  try { id = localStorage.getItem('bk_visita_id'); if (!id || !/^v[a-z0-9]{8,20}$/.test(id)) { id = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); localStorage.setItem('bk_visita_id', id); } } catch (e) { id = null; }
+  const activo = () => !off && id && typeof dbUrl === 'string' && /^https:\/\//.test(dbUrl);
+  const dia = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const inc = k => ({ '.sv': { increment: k } });
+  const TS = { '.sv': 'timestamp' };
+  const clave = s => String(s || '').replace(/[.#$\[\]\/\u0000-\u001f\u007f]/g, '_').trim().slice(0, 40) || '_';
+  let pend = {}, tFlush = null, conocido = false;
+  const patch = (ruta, cuerpo) => fetch(`${dbUrl}/bodyking/${ruta}.json`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo), keepalive: true }).catch(() => {});
+  function latido(apertura) {
+    if (!activo()) return;
+    const c = { u: TS };
+    if (apertura) c.n = inc(1);
+    if (estado.tab === 'directo' && DIR && !DIR.finalizado) c.d = TS;
+    if (!conocido) { conocido = true; fetch(`${dbUrl}/bodyking/visitantes/${id}/p.json`, { cache: 'no-store' }).then(r => r.ok ? r.json() : 1).then(p => { if (p === null) patch('visitantes/' + id, { p: TS }); }).catch(() => {}); }
+    patch('visitantes/' + id, c);
+    if (apertura) pend.n = (pend.n || 0) + 1;
+    vaciar();
+  }
+  function vaciar() {
+    clearTimeout(tFlush); tFlush = null;
+    if (!activo() || !Object.keys(pend).length) return;
+    const c = {}; Object.entries(pend).forEach(([k, v]) => { c[k] = inc(v); }); pend = {};
+    patch(`visitas/${dia()}/${id}`, c);
+  }
+  function contar(tipo, cosa) {
+    if (!activo()) return;
+    const k = tipo === 'j' ? 'j/' + clave(cosa) : 't/' + String(cosa).toLowerCase().replace(/[^a-z]/g, '').slice(0, 12);
+    if (k === 't/') return;
+    pend[k] = (pend[k] || 0) + 1;
+    if (!tFlush) tFlush = setTimeout(vaciar, 2500);
+  }
+  return { latido, contar, vaciar };
+})();
+{ // se enganchan las funciones de navegación del visor
+  const _irTab = irTab; irTab = function (t) { const antes = estado.tab; _irTab(t); if (t !== antes) AUD.contar('t', t); };
+  const _abrirJugador = abrirJugador; abrirJugador = function (n) { _abrirJugador(n); AUD.contar('j', n); };
+  const _abrirPartido = abrirPartido; abrirPartido = function (idx, orden) { const ya = document.getElementById('mPartido').classList.contains('abierto') && estado.ficha && estado.ficha.idx === idx; _abrirPartido(idx, orden); if (!ya) AUD.contar('t', 'partido'); };
+  const _abrirGuia = abrirGuia; abrirGuia = function (k) { _abrirGuia(k); AUD.contar('t', 'guia'); };
+  let oculto = 0;
+  setTimeout(() => { AUD.latido(true); AUD.contar('t', estado.tab); }, 1500);
+  setInterval(() => { if (document.visibilityState === 'visible') AUD.latido(false); }, 60000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { oculto = Date.now(); AUD.vaciar(); }
+    else if (oculto) { const nueva = Date.now() - oculto > 30 * 60000; oculto = 0; AUD.latido(nueva); if (nueva) AUD.contar('t', estado.tab); }
+  });
+}
+
 </script>
 </body>
 </html>
