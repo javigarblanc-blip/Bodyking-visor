@@ -602,7 +602,8 @@ const CRITERIOS = {
   pm:     { t: '➕ +/- con él en el campo', v: x => x.pm, f: x => signo(x.pm) },
   tiros:  { t: '🎯 Tiros', v: x => x.tiros, f: x => x.tiros },
   min:    { t: '⏱ Minutos', v: x => x.min, f: x => x.min + "'" },
-  pj:     { t: '📋 Partidos jugados', v: x => x.pj, f: x => x.pj }
+  pj:     { t: '📋 Partidos jugados', v: x => x.pj, f: x => x.pj },
+  efic:   { t: '🎯 Eficiencia de tiro (goles / tiros)', v: x => x.tiros ? x.goles / x.tiros : 0, f: x => x.tiros ? Math.round(x.goles / x.tiros * 100) + '%' : '—' }
 };
 const COLOR_POS = ['#29b6f6', '#43a047', '#43a047', '#e53935', '#fdd835', '#e53935', '#8e5cd9'];
 const colorPos = id => COLOR_POS[id] || 'var(--gris)';
@@ -612,9 +613,9 @@ const bloqueObs = (titulo, sub, filas) => `<div style="margin-top:12px; padding:
 
 function pintarRanking() {
   const el = document.getElementById('p-ranking');
-  const vistas = [['jug', '👤 Jugadores'], ['par', '🤝 Parejas'], ['asi', '📋 Asistencia']];
+  const vistas = [['jug', '👤 Jugadores'], ['par', '🤝 Parejas'], ['asi', '📋 Asistencia'], ['com', '⚖️ Comparar']];
   const cab = `<div class="segs" style="margin-bottom:10px;">${vistas.map(([k, t]) => `<button class="seg${estado.rVista === k ? ' on' : ''}" data-rvista="${k}">${t}</button>`).join('')}</div>`;
-  el.innerHTML = cab + (estado.rVista === 'par' ? htmlParejas() : estado.rVista === 'asi' ? htmlAsistencia() : htmlRankingJugadores());
+  el.innerHTML = cab + (estado.rVista === 'par' ? htmlParejas() : estado.rVista === 'asi' ? htmlAsistencia() : estado.rVista === 'com' ? htmlComparar() : htmlRankingJugadores());
 }
 
 function htmlRankingJugadores() {
@@ -622,7 +623,8 @@ function htmlRankingJugadores() {
   if (!lista.length) return `<div class="card vacio"><span class="ic">📊</span>Aún no hay datos de jugadores.</div>`;
   const c = CRITERIOS[estado.rCrit] || CRITERIOS.media;
   const esMedia = estado.rCrit === 'media';
-  const ok = esMedia ? lista.filter(x => x.min >= MIN_MUESTRA) : lista.slice();
+  const esEfic = estado.rCrit === 'efic';
+  const ok = esMedia ? lista.filter(x => x.min >= MIN_MUESTRA) : esEfic ? lista.filter(x => x.tiros >= 5) : lista.slice();
   const obs = esMedia ? lista.filter(x => x.min < MIN_MUESTRA).sort((a, b) => b.min - a.min) : [];
   ok.sort((a, b) => c.v(b) - c.v(a) || b.min - a.min);
   const max = Math.max(...ok.map(x => Math.abs(c.v(x))), 0.01);
@@ -666,10 +668,10 @@ function htmlRankingJugadores() {
           <div class="nom">${esc(x.nombre)}${formaIc(x.nombre)}<div class="sub">${x.pj} PJ · ${x.min}'</div>
             <div class="barra" style="margin-top:5px;"><i style="width:${Math.max(3, Math.abs(c.v(x)) / max * 100)}%; ${c.v(x) < 0 ? 'background:var(--rojo);' : ''}"></i></div></div>
           <div class="val">${c.f(x)}</div></div>`).join('')
-        : `<div class="vacio">Nadie llega aún a ${MIN_MUESTRA}' en este periodo.</div>`}
+        : `<div class="vacio">${esEfic ? 'Nadie tiene aún 5 tiros en este periodo.' : `Nadie llega aún a ${MIN_MUESTRA}' en este periodo.`}</div>`}
       ${obs.length ? bloqueObs('EN OBSERVACIÓN', `Menos de ${MIN_MUESTRA}': su media aún no es fiable`,
           obs.map(x => `<div class="fila toque" data-jug="${esc(x.nombre)}">${circulo(x.nombre)}<div class="nom">${esc(x.nombre)}</div><div class="sub" style="margin:0;">${x.min}'</div></div>`).join('')) : ''}
-      <div class="nota">${estado.rRango === 'todos' ? '📈📉 forma reciente · ' : ''}Toca un jugador para ver su ficha.</div>
+      <div class="nota">${esEfic ? 'Solo jugadores con 5 tiros o más. ' : ''}${estado.rRango === 'todos' ? '📈📉 forma reciente · ' : ''}Toca un jugador para ver su ficha.</div>
     </div>
 
     <div class="card">
@@ -712,6 +714,66 @@ function htmlRankingJugadores() {
         <div class="nom">${esc(x.nombre)}<div class="sub">${x.pj} PJ · ${x.min}' · 🧤 ${x.par} paradas · 🥅 ${x.enc} encajados${x.pct != null ? ` · ${x.pct}% paradas` : ''}</div></div>
         <div class="val" style="color:${x.prom <= 1 ? 'var(--verde)' : 'var(--ambar)'}">${num(x.prom, 2)}</div></div>`).join('')}
     </div>` : ''}`;
+}
+
+/* ── COMPARAR JUGADORES (radar + tabla) ──
+   Datos por partido jugado, así no penaliza a quien juega menos.
+   Cada eje va de 0 al mejor de la plantilla en ese dato. */
+const COLORES_COM = ['#00d9c4', '#ffb020', '#b388ff'];
+const METRICAS_COM = [
+    ['Goles / partido', x => x.pj ? x.goles / x.pj : 0, v => num(v, 2), 'Goles'],
+    ['Asistencias / partido', x => x.pj ? x.asist / x.pj : 0, v => num(v, 2), 'Asist.'],
+    ['Impacto medio por partido', x => x.media, v => signo(v, 2), 'Impacto'],
+    ['Balance de balón / partido', x => x.pj ? (x.recuperaciones - x.perdidas) / x.pj : 0, v => signo(v, 1), 'Balance'],
+    ['Tiros / partido', x => x.pj ? x.tiros / x.pj : 0, v => num(v, 1), 'Tiros'],
+    ['Eficiencia de tiro (goles / tiros)', x => x.tiros ? x.goles / x.tiros : 0, v => Math.round(v * 100) + '%', 'Efic.']
+];
+function htmlComparar() {
+    const lista = listaTemporada('todos').filter(x => x.pj > 0).sort((a, b) => b.media - a.media || b.pj - a.pj);
+    if (!lista.length) return `<div class="card vacio"><span class="ic">⚖️</span>Aún no hay datos para comparar.</div>`;
+    const sel = (estado.comSel || []).filter(n => lista.some(x => x.nombre === n));
+    const chips = `<div style="display:flex; flex-wrap:wrap; gap:6px;">${lista.map(x => {
+        const i = sel.indexOf(x.nombre);
+        return `<button class="seg${i >= 0 ? ' on' : ''}" data-comsel="${esc(x.nombre)}" style="flex:0 0 auto;${i >= 0 ? ` background:${COLORES_COM[i]}; border-color:${COLORES_COM[i]}; color:#0d0f0f;` : ''}">${esc(x.nombre)}</button>`;
+    }).join('')}</div>`;
+    const cab = `<div class="card"><div class="card-t"><span>⚖️ Comparar jugadores</span><span>${sel.length}/3</span></div>${chips}
+        <div class="nota">Elige de 2 a 3 jugadores. Si eliges un cuarto, sale el primero que marcaste.</div></div>`;
+    if (sel.length < 2) return cab + `<div class="card vacio"><span class="ic">👆</span>Elige al menos dos jugadores para ver la comparación.</div>`;
+
+    const filas = METRICAS_COM.map(([t, f, fmt, corto]) => {
+        const vals = sel.map(n => f(lista.find(x => x.nombre === n)));
+        return { t, f, fmt, corto, vals, max: Math.max(0, ...lista.map(f)) };
+    });
+
+    // Radar: 6 ejes, de 0 (centro) al mejor de la plantilla (borde)
+    const W = 300, H = 270, cx = 150, cy = 135, R = 92, n = filas.length;
+    const pt = (i, r) => { const a = -Math.PI / 2 + i * 2 * Math.PI / n; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; };
+    let g = '';
+    [0.25, 0.5, 0.75, 1].forEach(k => { g += `<polygon points="${filas.map((_, i) => pt(i, R * k).join(',')).join(' ')}" fill="none" style="stroke:var(--reja)"/>`; });
+    filas.forEach((f, i) => {
+        const [x, y] = pt(i, R);
+        g += `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" style="stroke:var(--reja)"/>`;
+        const [lx, ly] = pt(i, R + 22);
+        g += svgTxt(lx, ly + 3, f.corto, { s: 10, c: 'var(--tiza)' });
+    });
+    sel.forEach((nombre, k) => {
+        const col = COLORES_COM[k];
+        const pts = filas.map((f, i) => { const v = f.max > 0 ? Math.max(0, Math.min(1, f.vals[k] / f.max)) : 0; return pt(i, v * R).join(','); }).join(' ');
+        g += `<polygon points="${pts}" style="fill:${col}; fill-opacity:.16; stroke:${col}; stroke-width:2; stroke-linejoin:round"><title>${esc(nombre)}</title></polygon>`;
+    });
+    const leyenda = `<div class="leyenda">${sel.map((n, k) => `<span><i style="background:${COLORES_COM[k]}"></i>${esc(n)}</span>`).join('')}</div>`;
+
+    const tabla = `<div class="tabla-wrap"><table class="tb" style="min-width:0;">
+        <thead><tr><th>Dato</th>${sel.map((n, k) => `<th style="color:${COLORES_COM[k]};">${esc(n)}</th>`).join('')}</tr></thead>
+        <tbody>${filas.map(f => { const mx = Math.max(...f.vals);
+            return `<tr><td class="n">${esc(f.t)}</td>${f.vals.map(v => `<td style="${v === mx && mx > 0 ? 'font-weight:900; color:var(--turq);' : ''}">${f.fmt(v)}</td>`).join('')}</tr>`; }).join('')}
+        </tbody></table></div>`;
+
+    return cab
+        + `<div class="card"><div class="card-t"><span>🕸️ Perfil</span></div>
+            <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Comparación de jugadores">${g}</svg>${leyenda}</div>`
+        + `<div class="card" style="padding:10px 8px;"><div class="card-t" style="padding:0 4px;"><span>📋 Datos por partido</span></div>${tabla}
+            <div class="nota" style="padding:0 4px;">En verde, el mejor de los elegidos en cada dato. La eficiencia de tiro cuenta goles entre tiros; quien no ha tirado sale al 0%.</div></div>`;
 }
 
 /* Parejas: suma las parejas que guarda cada partido (desde que la app las graba) */
@@ -1777,6 +1839,7 @@ document.addEventListener('click', e => {
   const ju = t.closest('[data-jug]'); if (ju) { abrirJugador(ju.dataset.jug); return; }
   const gu = t.closest('[data-guia]'); if (gu) { abrirGuia(gu.dataset.guia); return; }
   const cg = t.closest('[data-cerrar-guia]'); if (cg) { try { localStorage.setItem('bk_guia_vista', '1'); } catch (e2) {} document.getElementById('avisoGuia').innerHTML = ''; return; }
+  const cs = t.closest('[data-comsel]'); if (cs) { const s2 = estado.comSel || (estado.comSel = []); const nom = cs.dataset.comsel, i2 = s2.indexOf(nom); if (i2 >= 0) s2.splice(i2, 1); else { s2.push(nom); if (s2.length > 3) s2.shift(); } pintarRanking(); return; }
   const ra = t.closest('[data-rango]'); if (ra) { estado.rRango = ra.dataset.rango; pintarRanking(); return; }
   const rv = t.closest('[data-rvista]'); if (rv) { estado.rVista = rv.dataset.rvista; pintarRanking(); return; }
   const pt = t.closest('[data-partodas]'); if (pt) { estado.parTodas = !estado.parTodas; pintarRanking(); return; }
