@@ -613,9 +613,9 @@ const bloqueObs = (titulo, sub, filas) => `<div style="margin-top:12px; padding:
 
 function pintarRanking() {
   const el = document.getElementById('p-ranking');
-  const vistas = [['jug', '👤 Jugadores'], ['cro', '🃏 Cromos'], ['com', '⚖️ Comparar'], ['par', '🤝 Parejas'], ['asi', '📋 Asistencia']];
+  const vistas = [['jug', '👤 Jugadores'], ['cro', '🃏 Cromos'], ['com', '⚖️ Comparar'], ['par', '🤝 Parejas'], ['asi', '📋 Asistencia']].filter(v => v[0] !== 'cro' || CROMOS_ON);
   const cab = `<div class="segs rv" style="margin-bottom:10px;">${vistas.map(([k, t]) => `<button class="seg${estado.rVista === k ? ' on' : ''}" data-rvista="${k}">${t}</button>`).join('')}</div>`;
-  el.innerHTML = cab + (estado.rVista === 'par' ? htmlParejas() : estado.rVista === 'asi' ? htmlAsistencia() : estado.rVista === 'com' ? htmlComparar() : estado.rVista === 'cro' ? htmlCromos() : htmlRankingJugadores());
+  el.innerHTML = cab + (estado.rVista === 'par' ? htmlParejas() : estado.rVista === 'asi' ? htmlAsistencia() : estado.rVista === 'com' ? htmlComparar() : estado.rVista === 'cro' && CROMOS_ON ? htmlCromos() : htmlRankingJugadores());
 }
 
 function htmlRankingJugadores() {
@@ -2133,7 +2133,8 @@ GUIA.push(
     <p>Debajo salen las tarjetas y, en los partidos grabados con la app nueva, los cambios (⇄).</p>`]
 );
 
-/* ---------- CROMOS ---------- */
+/* ---------- CROMOS (ocultos hasta afinar las notas: poner CROMOS_ON = true) ---------- */
+var CROMOS_ON = false;
 const TIER = {
   especial: { t: 'ESPECIAL', g1: '#101415', g2: '#00594f', tx: '#00f0d8' },
   oro: { t: 'ORO', g1: '#fbe7a1', g2: '#c4951a', tx: '#2b1d00' },
@@ -2243,6 +2244,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-crom
 { const _abrirJugador = abrirJugador;
   abrirJugador = function (nombre) {
     _abrirJugador(nombre);
+    if (!CROMOS_ON) return;
     const c = cromos()[nombre], mb = document.querySelector('#mJugadorC .modal-b');
     if (!c || !mb) return;
     const div = document.createElement('div');
