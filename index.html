@@ -2128,6 +2128,7 @@ GUIA.push(
     <li><b>Porteros:</b> <b>PAR</b> % de paradas y <b>MUR</b> pocos goles encajados por partido.</li></ul>
     <p>La nota grande es la media, con más peso para impacto y regularidad. <b>Bronce</b> menos de 65 · <b>plata</b> 65–74 · <b>oro</b> 75–84 · <b>especial</b> 85 o más. Con menos de ${MIN_MUESTRA}' jugados sale 🔍 (en observación).</p>`],
   ['previa', '⏭️ Previa del partido', `<p>Las probabilidades salen de los goles que marca y encaja cada equipo en la liga, como en la simulación. Con pocos partidos jugados pesan más los números medios de la liga.</p>
+    <p><b>Hitos a la vista:</b> goles, asistencias, paradas, partidos o minutos a punto de llegar a una cifra redonda, y rachas o récords de la temporada que se pueden igualar o batir en este partido.</p>
     <p><b>Lo que nos jugamos:</b> nuestras opciones al final de la liga según ganemos, empatemos o perdamos este partido (de las 5.000 temporadas simuladas).</p>`],
   ['grafica', '📉 Gráfica del partido', `<p>La línea es la diferencia en el marcador minuto a minuto: por encima de la raya, ganando; por debajo, perdiendo. Los puntos son los goles.</p>
     <p>Debajo salen las tarjetas y, en los partidos grabados con la app nueva, los cambios (⇄).</p>`]
@@ -2326,8 +2327,60 @@ htmlProximoLiga = function (L) {
     <div class="grid3" style="grid-template-columns:1fr 1fr; margin-top:12px;">
       <div class="box" style="padding:9px 6px;"><div class="l" style="margin:0 0 6px;">Bodyking${fN ? ` · ${fN.pos}º` : ''}</div><div style="display:flex; gap:3px; justify-content:center;">${bolas(pv.fN)}</div><div class="sub" style="margin-top:6px;">⚽ ${media(pv.stN, 'gf')} · 🥅 ${media(pv.stN, 'gc')} por partido</div></div>
       <div class="box" style="padding:9px 6px;"><div class="l" style="margin:0 0 6px;">${esc(pv.R)}</div><div style="display:flex; gap:3px; justify-content:center;">${bolas(pv.fR)}</div><div class="sub" style="margin-top:6px;">⚽ ${media(pv.stR, 'gf')} · 🥅 ${media(pv.stR, 'gc')} por partido</div></div>
-    </div>${jugamos}</div>`;
+    </div>${htmlHitos()}${jugamos}</div>`;
 };
+
+/* ---------- HITOS A LA VISTA (en la previa) ---------- */
+function hitosVista() {
+  const out = [], ps = liga();
+  if (!ps.length) return out;
+  const sig = (v, lista) => lista.find(x => x > v);
+  const add = (falta, peso, ic, txt) => out.push({ falta, peso, ic, txt });
+  const lista = listaTemporada('todos'), H = D.historico || {};
+  lista.forEach(x => {
+    const n = x.nombre;
+    let h = sig(x.goles, [5, 10, 15, 20, 25, 30, 40, 50, 75, 100]);
+    if (h && h - x.goles <= 2 && x.goles > 0) add(h - x.goles, 3, '⚽', `${n} está a ${plural(h - x.goles, 'gol', 'goles')} de los ${h}.`);
+    h = sig(x.asist, [5, 10, 15, 20, 25, 30, 40, 50]);
+    if (h && h - x.asist <= 2 && x.asist > 0) add(h - x.asist, 2.5, '👟', `${n} está a ${plural(h - x.asist, 'asistencia', 'asistencias')} de las ${h}.`);
+    h = sig(x.pj, [10, 25, 50, 75, 100]);
+    if (h && h - x.pj === 1) add(1, 1.5, '📋', `Si juega, ${n} llega a ${h} partidos.`);
+    h = sig(x.min, [500, 1000, 1500, 2000, 3000]);
+    if (h && h - x.min <= 50) add((h - x.min) / 25, 1, '⏱', `A ${n} le faltan ${h - x.min}' para los ${h} minutos.`);
+    const par = (H[n] || {}).paradasPorteria || 0;
+    h = sig(par, [10, 20, 30, 40, 50, 75, 100]);
+    if (h && par > 0 && h - par <= 3) add((h - par) / 1.5, 2, '🧤', `A ${n} le ${h - par === 1 ? 'falta 1 parada' : `faltan ${h - par} paradas`} para las ${h}.`);
+  });
+  const gf = ps.reduce((s, p) => s + (p.golesH || 0), 0);
+  let h = sig(gf, [25, 50, 75, 100, 125, 150, 200]);
+  if (h && h - gf <= 5) add((h - gf) / 2.5, 2.5, '🎯', `El equipo está a ${plural(h - gf, 'gol', 'goles')} de los ${h} en la liga.`);
+  // Récords que se pueden igualar o batir
+  const R = calcularRecords(ps, DUR_DEF), rec = id => R.lista.find(r => r.id === id);
+  const resu = p => (p.golesH || 0) > (p.golesR || 0) ? 'V' : (p.golesH || 0) < (p.golesR || 0) ? 'D' : 'E';
+  const racha = ok => { let r = 0; for (let i = ps.length - 1; i >= 0; i--) { if (ok(ps[i])) r++; else break; } return r; };
+  const best = id => { const r = rec(id); return r ? parseInt(r.valor, 10) || 0 : 0; };
+  const rv = racha(p => resu(p) === 'V'), bv = best('rachaV');
+  if (rv >= 1 && rv + 1 >= bv && bv >= 2) add(0.5, 4, '🔥', rv + 1 === bv ? `Una victoria más iguala la mejor racha de la temporada (${bv} seguidas).` : `Llevamos ${rv} victorias seguidas: una más y es récord de la temporada.`);
+  const ri = racha(p => resu(p) !== 'D'), bi = best('rachaInv');
+  if (ri >= 2 && ri !== rv && ri + 1 >= bi && bi >= 3) add(0.7, 3.5, '🛡️', ri + 1 === bi ? `Sin perder, igualamos la mejor racha invictos (${bi} partidos).` : `Llevamos ${ri} partidos sin perder: si no perdemos, récord de la temporada.`);
+  const rs = rachasPorteria();
+  if (rs.actual > 0 && rs.max > rs.actual && rs.max - rs.actual <= 50) add((rs.max - rs.actual) / 25, 3.5, '🔒', `Llevamos ${rs.actual}' sin encajar: si aguantamos ${rs.max - rs.actual + 1}' más, récord de la temporada (${rs.max}').`);
+  // Rachas de jugador marcando
+  const bm = best('rMarcando');
+  lista.forEach(x => {
+    const suyos = ps.map(p => (p.jugadores || []).find(j => j.nombre === x.nombre)).filter(j => j && j.minutos > 0);
+    let r = 0; for (let i = suyos.length - 1; i >= 0; i--) { if ((suyos[i].goles || 0) > 0) r++; else break; }
+    if (r >= 2) add(0.6, 3.8, '🔥', bm && r + 1 >= bm ? (r + 1 === bm ? `${x.nombre} ha marcado en ${r} partidos seguidos: si marca, iguala el récord (${bm}).` : `${x.nombre} ha marcado en ${r} partidos seguidos: si marca, nuevo récord de la temporada.`) : `${x.nombre} ha marcado en ${r} partidos seguidos. ¿Seguirá?`);
+  });
+  return out.sort((a, b) => a.falta - b.falta || b.peso - a.peso).slice(0, 4);
+}
+function htmlHitos() {
+  const h = hitosVista();
+  if (!h.length) return '';
+  return `<div style="border-top:1px solid var(--linea); margin-top:12px; padding-top:8px;">
+    <div class="sub" style="margin:0 0 2px; font-weight:700; text-transform:uppercase; letter-spacing:.3px; font-size:10.5px; color:var(--turq);">🎯 Hitos a la vista</div>
+    ${h.map(x => `<div style="display:flex; gap:9px; align-items:flex-start; font-size:12.5px; line-height:1.45; padding:4px 0; color:var(--texto);"><span style="flex-shrink:0;">${x.ic}</span><span>${esc(x.txt)}</span></div>`).join('')}</div>`;
+}
 
 /* ---------- GRÁFICA DEL PARTIDO ---------- */
 function htmlGraficaPartido(p, idx) {
